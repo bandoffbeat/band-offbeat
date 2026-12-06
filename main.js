@@ -32,10 +32,85 @@
   const dateLabel = (date) => date.replaceAll("-", ".");
   const days = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
+  // Each show has its own booking URL and optional setlist image.
+  function bookingHref(value) {
+    if (typeof value !== "string" || !value.trim()) return "";
+    try {
+      const url = new URL(value.trim());
+      return ["https:", "http:"].includes(url.protocol) ? url.href : "";
+    } catch (_) { return ""; }
+  }
+
+  function imageHref(value) {
+    if (typeof value !== "string" || !value.trim() || value.trim().startsWith("#")) return "";
+    try {
+      const url = new URL(value.trim(), document.baseURI);
+      if (["https:", "http:"].includes(url.protocol)) return url.href;
+      // Relative paths also work when index.html is opened locally.
+      if (location.protocol === "file:" && url.protocol === "file:" && !/^[a-z][a-z0-9+.-]*:/i.test(value.trim())) return url.href;
+    } catch (_) { /* invalid path */ }
+    return "";
+  }
+
+  function configureBooking(link, href) {
+    if (href) {
+      link.href = href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.removeAttribute("aria-disabled");
+      link.removeAttribute("tabindex");
+      link.removeAttribute("title");
+    } else {
+      link.removeAttribute("href");
+      link.setAttribute("aria-disabled", "true");
+      link.tabIndex = -1;
+      link.title = "관람신청 링크 준비 중";
+    }
+  }
+
+  function setlistControl(show, onMissing) {
+    const button = make("button", "button outline setlist-button");
+    button.type = "button";
+    const href = imageHref(show.setlistImage);
+    const label = make("span", "setlist-button-label", "셋리스트 보기");
+    button.append(label, make("span", "setlist-arrow", "↗"));
+    button.lastChild.setAttribute("aria-hidden", "true");
+    button.disabled = true;
+    if (!href) return button;
+    const thumbnail = make("img", "setlist-thumb");
+    thumbnail.alt = "";
+    thumbnail.decoding = "async";
+    thumbnail.addEventListener("load", () => { button.disabled = false; }, { once: true });
+    thumbnail.addEventListener("error", () => {
+      thumbnail.remove();
+      button.disabled = true;
+      onMissing();
+    }, { once: true });
+    button.prepend(thumbnail);
+    thumbnail.src = href;
+    button.addEventListener("click", () => {
+      const dialog = $("setlist-dialog");
+      if (!dialog || typeof dialog.showModal !== "function") {
+        window.open(href, "_blank", "noopener,noreferrer");
+        return;
+      }
+      $("setlist-title").textContent = show.title + " / 셋리스트";
+      $("setlist-full").src = href;
+      $("setlist-full").alt = show.title + " 셋리스트 이미지";
+      $("setlist-original").href = href;
+      dialog.showModal();
+    });
+    return button;
+  }
+
   function renderNext() {
     const next = shows.filter(isUpcoming).sort((a, b) => a.date.localeCompare(b.date))[0];
     const area = $("next-show");
+    const heroBooking = $("hero-booking");
+    heroBooking.hidden = !next;
     if (!next) { area.hidden = true; return; }
+    const booking = bookingHref(next.bookingUrl);
+    configureBooking(heroBooking, booking);
     const [year, month, day] = next.date.split("-");
     const left = make("div", "next-when");
     const label = make("p", "next-label");
@@ -46,10 +121,23 @@
     left.append(make("p", "next-year", `${year}${weekday}`));
     const detail = make("div", "next-details");
     detail.append(make("p", "next-type", next.type || "공연"), make("h3", "next-title", next.title));
-    detail.append(make("p", "next-meta", [next.time ? `${next.time} (KST)` : null, next.info || null].filter(Boolean).join(" · ") || "공연 예정 · 세부 안내는 문의해 주세요."));
-    const link = make("a", "button primary", "공연 문의 ↗");
-    link.href = "#contact";
-    area.replaceChildren(left, detail, link);
+    detail.append(make("p", "next-meta", [next.time ? `${next.time} (KST)` : null, next.info || null].filter(Boolean).join(" · ") || "공연 예정 · 세부 안내는 추후 공개됩니다."));
+    const actions = make("div", "next-actions");
+    const buttons = make("div", "next-buttons");
+    const link = make("a", "button primary booking-button", "관람신청 ↗");
+    configureBooking(link, booking);
+    let hasImage = Boolean(imageHref(next.setlistImage));
+    const note = make("p", "next-action-note");
+    function refreshNote() {
+      const pending = [!booking ? "관람신청 링크" : "", !hasImage ? "셋리스트 이미지" : ""].filter(Boolean);
+      note.textContent = pending.length ? pending.join(" · ") + " 준비 중" : "";
+      note.hidden = !pending.length;
+    }
+    const setlist = setlistControl(next, () => { hasImage = false; refreshNote(); });
+    buttons.append(link, setlist);
+    actions.append(buttons, note);
+    refreshNote();
+    area.replaceChildren(left, detail, actions);
     area.hidden = false;
   }
 
@@ -123,6 +211,11 @@
 
   $("show-count").textContent = String(shows.length).padStart(2, "0");
   $("copyright-year").textContent = today.slice(0, 4);
+  const dialog = $("setlist-dialog");
+  $("setlist-close").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) dialog.close();
+  });
   renderNext();
   setupFilters();
   renderList("all");
